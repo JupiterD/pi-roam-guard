@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "roam.guard",
+	"version": "0.1.0",
+	"title": "Guard",
+	"description": "Ask for approval before an agent runs a tool. / 在 Agent 执行工具前请求本次授权。",
+	"icon": "lock"
+}

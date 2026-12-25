@@ -1,0 +1,26 @@
+{
+  "name": "pi-roam-guard",
+  "author": "JupiterD (https://github.com/JupiterD)",
+  "repository": "github:JupiterD/pi-roam-guard",
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=26.15.1"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-roam": "^1.10.0"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-roam": "^1.10.0",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "esbuild": "0.28.2",
+    "typescript": "^5.9.3",
+    "sh-syntax": "0.8.7"
+  },
+  "scripts": {
+    "build": "esbuild parser.js --bundle --platform=node --format=esm --loader:.wasm=binary --outfile=generated/processor.js",
+    "test": "node --import @earendil-works/pi-roam/v1/testing/register --test test/*.test.js"
+  },
+  "license": "MIT"
+}

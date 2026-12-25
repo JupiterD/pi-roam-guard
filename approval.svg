@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="185" viewBox="0 0 720 185" role="img" aria-label="git status is allowed. git push needs approval.">
+<rect width="720" height="185" rx="16" fill="#17212d"/>
+<g font-family="system-ui,sans-serif" font-size="16" fill="#edf3fc">
+<text x="25" y="36" font-weight="bold">Guard · Shell</text><text x="695" y="36" text-anchor="end" fill="#edc384">Pending approval</text>
+<rect x="24" y="54" width="672" height="48" rx="8" fill="#0d151f"/>
+<text x="42" y="85" font-family="monospace" font-size="19">git status &amp;&amp; <tspan fill="#ffca77" font-weight="bold">git push</tspan></text>
+<text x="25" y="150" fill="#b4c7dd">Details ▾</text><rect x="502" y="124" width="76" height="39" rx="8" fill="none" stroke="#64778c"/><text x="520" y="150">Deny</text><rect x="590" y="124" width="106" height="39" rx="8" fill="#9ae4ce"/><text x="600" y="150" fill="#102c28">Allow once</text></g></svg>

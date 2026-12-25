@@ -1,0 +1,110 @@
+.menu {
+	display: inline-flex;
+	align-items: center;
+	flex: none;
+	font: var(--semantic-typography-ui-secondary);
+	letter-spacing: var(--semantic-typography-ui-secondary-letter-spacing);
+	color: var(--semantic-color-text-primary);
+	background: transparent;
+	border: var(--semantic-dimension-border-width-default) solid transparent;
+	border-radius: var(--semantic-dimension-radius-small);
+	padding-block: 0;
+	padding-inline: calc(var(--semantic-dimension-space-control-padding-inline-small) - var(--semantic-dimension-border-width-default));
+	gap: var(--semantic-dimension-space-control-gap-small);
+	cursor: pointer;
+	&:hover { background: var(--semantic-color-background-fill-ghost-neutral-hover); }
+	&:active { background: var(--semantic-color-background-fill-ghost-neutral-active); }
+	& > span { min-inline-size: 3em; text-align: start; white-space: nowrap; }
+}
+.panel {
+	& button { font-family: inherit; font-size: 12px; line-height: 18px; }
+	& button:enabled:hover { box-shadow: inset 0 0 0 24px #8882; }
+	& button:disabled { cursor: default; opacity: .5; }
+	& summary { cursor: pointer; padding: 6px 0; }
+	& [role=alert] { padding: 8px 10px; background: #dc393914; border-radius: 6px; font-size: 12px; }
+	& :focus-visible { outline: 2px solid #309d87; outline-offset: 2px; }
+}
+dialog.panel::backdrop { background: #10182040; }
+
+/* Pi 在表单前渲染状态、标题和答复人。只调整 Guard 表单所在的卡片。 */
+[data-reveal-border]:has(> .form, > .receipt) {
+	padding: 10px 12px;
+	gap: 6px;
+	border-radius: 10px;
+	& > :nth-child(2) :is(h3, [role=heading]) {
+		font: inherit;
+		font-size: 13px;
+		font-weight: 550;
+		line-height: 20px;
+	}
+}
+.form {
+	& button { font-family: inherit; line-height: 18px; transition: box-shadow .12s; }
+	& button:enabled:hover { box-shadow: inset 0 0 0 24px #8882; }
+	& button:disabled { opacity: .55; cursor: wait; }
+	& summary { cursor: pointer; font-size: 12px; color: var(--semantic-color-text-secondary); }
+	& details[open] > summary { margin-bottom: 6px; }
+}
+[data-reveal-border]:has(> button.receipt) {
+	display: grid;
+	grid-template-columns: fit-content(45%) minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 2px 8px;
+	padding: 7px 12px;
+	& > :first-child { grid-area: 1 / 1 / 2 / 3; justify-content: flex-start; gap: 8px; }
+	& > :nth-child(2) { grid-area: 2 / 1; min-width: 0; }
+	& > :nth-child(2) :is(h3, [role=heading]) {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	& > [data-request-settled] {
+		grid-area: 1 / 3;
+		text-align: right;
+		font-size: 11px;
+		max-width: min(13em, 30vw);
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+	& > button.receipt {
+		grid-area: 2 / 2 / 3 / 4;
+		min-width: 0;
+		min-height: 26px;
+		justify-content: flex-end;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font: inherit;
+		font-size: 12px;
+		line-height: 20px;
+		color: inherit;
+		background: transparent;
+		border: 0;
+		padding: 0;
+		cursor: pointer;
+		& > code {
+			margin-right: auto;
+			min-width: 0;
+			font-size: 12px;
+			color: var(--semantic-color-text-secondary);
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		& > span { flex: none; white-space: nowrap; }
+		&:hover > span { text-decoration: underline; }
+		&:focus-visible { outline-offset: 2px; border-radius: 4px; }
+		&::after {
+			content: '';
+			flex: none;
+			width: 5px;
+			height: 5px;
+			border: solid currentColor;
+			border-width: 1px 1px 0 0;
+			transform: rotate(45deg);
+			opacity: .55;
+			margin-right: 2px;
+		}
+	}
+}

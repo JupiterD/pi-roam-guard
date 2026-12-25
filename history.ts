@@ -1,0 +1,111 @@
+import { cardTitle, nativeTools } from "./native.ts";
+import {
+	type Context,
+	type RequestId,
+	type SessionId,
+	SessionRequests,
+	SessionRequestWrites,
+} from "@earendil-works/pi-roam/v1";
+import {
+	chord,
+	defineDocFamily,
+	type Harness,
+	type HookApi,
+	type ToolHookCall,
+	type ToolTaskInput,
+} from "@earendil-works/pi-roam/v1/worker";
+import { guard } from "./plugin.ts";
+
+type RecordOfCall = {
+	tool: string;
+	args: string;
+	parent?: number;
+	stopped?: boolean;
+	request?: RequestId;
+	decision: string;
+	cwd?: string;
+	writes?: string[];
+	reasons: string[];
+	result?: string;
+};
+// 每条模型消息独立存档。任务 memo 随任务结束消失，只在等待时用于恢复。
+const history = defineDocFamily<{ calls: Record<string, RecordOfCall> }, null>({
+	kind: guard.id("history"),
+	version: 1,
+	scope: "conversation",
+	family: true,
+	history: "latest",
+	fork: "initial",
+	checkpointWhen: (_data, _ops, info) => info.deltasSinceBase >= 32,
+	initial: () => ({ calls: {} }),
+});
+
+export async function record(
+	harness: Harness,
+	api: HookApi,
+	call: ToolHookCall,
+	patch: Partial<RecordOfCall>,
+	ctx: Context,
+) {
+	return harness.commit(async (tx) => {
+		let id = api.taskId;
+		let key = `task-${id}`;
+		for (;;) {
+			const task = await tx.task(id);
+			if (!task || task.conversationId !== api.conversationId) break;
+			const input = task.input as ToolTaskInput;
+			if (input.kind === "model") {
+				key = `message-${input.assistant}`;
+				break;
+			}
+			if (input.kind !== "nested") break;
+			id = input.parent;
+		}
+		const { calls } = await tx.doc(history, api.conversationId, key, null);
+		const row = (calls[api.taskId] ??= {
+			tool: call.name,
+			args: JSON.stringify(call.arguments),
+			decision: "未决策",
+			reasons: [],
+			...(call.parent && { parent: call.parent.taskId }),
+		});
+		Object.assign(row, patch);
+		// 同一消息可以有多个脚本，沿实际父任务链标记，不把拒绝扩散到下一次脚本。
+		let stopped = false;
+		for (let id = row.parent; id !== undefined; id = calls[id]?.parent) {
+			const parent = calls[id];
+			if (parent?.tool !== "codemode") continue;
+			if (patch.decision === "用户拒绝") parent.stopped = true;
+			if (parent.stopped) stopped = true;
+		}
+		const waiting: RequestId[] = [];
+		const earlier: string[] = [];
+		const collectEarlier = patch.decision === "等待审批" && !patch.request;
+		const collectWaiting = patch.decision === "用户拒绝";
+		if (!collectEarlier && !collectWaiting) return { waiting, earlier, stopped };
+		for (const [task, other] of Object.entries(calls)) {
+			if (task === String(api.taskId)) continue;
+			if (collectWaiting && other.decision === "等待审批" && other.request && !other.result)
+				waiting.push(other.request);
+			if (collectEarlier && other.result && other.result !== "未执行" && other.tool !== "codemode") {
+				const writes = other.writes?.length ? ` · 写入 / Writes ${other.writes.join("、")}` : "";
+				const path = other.tool === "read" ? ` ${JSON.parse(other.args).path}` : "";
+				const title = nativeTools.has(other.tool)
+					? `${cardTitle(other.tool, JSON.parse(other.args))} / ${cardTitle(other.tool, JSON.parse(other.args), true)}`
+					: other.tool;
+				earlier.push(`${title}${path}${writes} · ${other.result === "完成" ? "Completed / 完成" : "Failed / 失败"}`);
+			}
+		}
+		return { waiting, earlier, stopped };
+	}, ctx);
+}
+
+export function withdraw(session: SessionId, requests: RequestId[], context: Context) {
+	return chord(async (ctx) => {
+		const read = await ctx.get(SessionRequests, { session });
+		const writes = await ctx.get(SessionRequestWrites, { session });
+		for (const request of requests) {
+			if ((await read.read({ request }, ctx)).status === "open") await writes.withdraw({ request }, ctx);
+		}
+	}, context);
+}
