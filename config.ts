@@ -1,4 +1,4 @@
-import type { Rule } from "./plugin.ts";
+import { guardError, labels, type Rule } from "./plugin.ts";
 import { reusableNative } from "./native.ts";
 
 const kinds = ["read", "write", "edit", "shell", "native", "mcp"] as const;
@@ -48,12 +48,17 @@ export const globalPreset =
 	) + "\n";
 
 export function parseConfig(text: string): Rule[] {
-	const config = JSON.parse(text);
-	if (!object(config)) throw Error("Expected a JSON object. / 请填写 JSON 对象。");
+	let config: unknown;
+	try {
+		config = JSON.parse(text);
+	} catch {
+		throw guardError(labels.message("invalidJson"));
+	}
+	if (!object(config)) throw guardError(labels.message("expectedObject"));
 	const rules: Rule[] = [];
 	for (const [key, targets] of Object.entries(config)) {
 		const kind = kinds.find((k) => k === key);
-		if (!kind || !object(targets)) throw Error(`Unknown category or invalid format / 未知分类或格式错误：${key}`);
+		if (!kind || !object(targets)) throw guardError(labels.message("unknownCategory", key));
 		for (const [target, entry] of Object.entries(targets)) {
 			const value = typeof entry === "string" ? { decision: entry } : entry;
 			const id = `${kind} ${target}`;
@@ -62,13 +67,13 @@ export function parseConfig(text: string): Rule[] {
 				!object(value) ||
 				Object.keys(value).some((k) => !["decision", "locked", "exact"].includes(k))
 			)
-				throw Error(`Invalid rule / 规则格式错误：${id}`);
+				throw guardError(labels.message("invalidRule", id));
 			const { decision, locked = false, exact = false } = value;
 			if (decision !== "allow" && decision !== "ask" && decision !== "deny")
-				throw Error(`${id} requires allow, ask or deny / 需要 allow、ask 或 deny`);
+				throw guardError(labels.message("invalidDecision", id));
 			if (typeof locked !== "boolean" || typeof exact !== "boolean" || ("exact" in value && kind !== "shell"))
-				throw Error(`Check locked and exact / 请检查锁定与完整匹配设置：${id}`);
-			if (kind === "native" && !reusableNative(target)) throw Error(`Cannot authorize by tool name / 无法按工具名授权：${target}`);
+				throw guardError(labels.message("invalidFlags", id));
+			if (kind === "native" && !reusableNative(target)) throw guardError(labels.message("invalidNative", target));
 			rules.push({ id, kind, target, decision, locked, ...(exact && { exact }) });
 		}
 	}

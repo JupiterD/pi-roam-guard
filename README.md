@@ -21,7 +21,7 @@ Guard is experimental and has been tested with Pi Roam 1.10.0. Enabling it affec
 2. Click **Apply** when prompted and check that Guard is enabled.
 3. Start a session and click **Guard** in the composer to see the current rules.
 
-Guard follows the Pi Roam language setting. It uses Chinese for Chinese locales and English otherwise. Inbox summaries, waiting messages, and some backend messages show both languages.
+Guard uses Simplified Chinese when Pi Roam selects `zh-Hans` and English otherwise. This applies to approval cards, Inbox summaries, settings and Guard errors. Tool diagnostics for agents use English.
 
 ## Managing permissions
 

@@ -69,7 +69,7 @@ export async function shell(source: string, cwd?: string, breaks: number[] = [])
 	}
 	function file(node: BaseNode, kind: "read" | "write", path: string | undefined, dir: Directory) {
 		const target = pathAt(dir, path);
-		add(node, kind, target ?? raw(node), target ? undefined : "Unknown path or working directory / 路径或工作目录不确定");
+		add(node, kind, target ?? raw(node), target ? undefined : "Unknown path or working directory");
 	}
 	async function nested(node: Node, dir: Directory) {
 		const children: Stmt[] = [];
@@ -95,12 +95,12 @@ export async function shell(source: string, cwd?: string, breaks: number[] = [])
 			await nested(r, dir);
 			const path = r.word && literal(r.word.parts);
 			if (r.op === Redirect.DplIn || r.op === Redirect.DplOut) {
-				if (!path || !/^(\d+|-)$/.test(path)) add(r, "shell", raw(r), "Unknown file descriptor target / 文件描述符目标不确定");
+				if (!path || !/^(\d+|-)$/.test(path)) add(r, "shell", raw(r), "Unknown file descriptor target");
 			} else if ([Redirect.Hdoc, Redirect.DashHdoc, Redirect.WordHdoc].includes(r.op)) {
 				result.push({
 					kind: "shell",
 					target: raw(r),
-					uncertain: "Inline input / 内联输入",
+					uncertain: "Inline input",
 					start: index(r.start),
 					end: index(r.opPos.offset) + (r.op === Redirect.Hdoc ? 2 : 3),
 				});
@@ -127,7 +127,7 @@ export async function shell(source: string, cwd?: string, breaks: number[] = [])
 			return cmd.type === "Subshell" || s.background ? dir : next;
 		}
 		if (cmd.type !== "CallExpr") {
-			result.push({ kind: "shell", target: raw(cmd), uncertain: "Review control flow manually / 控制流需人工判断" });
+			result.push({ kind: "shell", target: raw(cmd), uncertain: "Review control flow manually" });
 			await nested(cmd, dir);
 			return undefined;
 		}
@@ -135,7 +135,7 @@ export async function shell(source: string, cwd?: string, breaks: number[] = [])
 		const words = cmd.args.map((arg) => literal(arg.parts));
 		const [name, sub, text] = words;
 		const dynamic = words.includes(undefined) || !!cmd.assigns.length;
-		let uncertain = dynamic ? "Dynamic arguments or environment assignments / 包含动态参数或环境赋值" : undefined;
+		let uncertain = dynamic ? "Dynamic arguments or environment assignments" : undefined;
 		const short = prefix(words);
 		const target = short ?? raw(cmd);
 		// 底色覆盖当前命令及其参数，授权前缀只用于规则匹配。
@@ -161,8 +161,8 @@ export async function shell(source: string, cwd?: string, breaks: number[] = [])
 					result.push({ ...op, ...span });
 				}
 				if (!dynamic && words.length === 3 && sub === "-c" && inside.length) return dir;
-				uncertain = "Extra shell options / 额外的 Shell 启动参数";
-			} else note = "Script contents not analyzed / 脚本内容未分析";
+				uncertain = "Extra shell options";
+			} else note = "Script contents not analyzed";
 		} else if (name === "git") {
 			for (let i = 2; i < words.length; i++) {
 				const arg = words[i];
@@ -181,7 +181,7 @@ export async function shell(source: string, cwd?: string, breaks: number[] = [])
 				words,
 				command: raw(cmd),
 				exact: true,
-				uncertain: next ? uncertain : "Unknown destination directory / 无法确定切换后的目录",
+				uncertain: next ? uncertain : "Unknown destination directory",
 				...mark,
 			});
 			return s.background ? dir : s.negated ? undefined : next;
@@ -198,7 +198,7 @@ export async function shell(source: string, cwd?: string, breaks: number[] = [])
 						(name === "tee" && option === "-a")
 					)
 				)
-					uncertain = "Options affect file targets / 选项会影响文件目标";
+					uncertain = "Options affect file targets";
 			}
 			if (name === "grep") first++;
 			for (let i = first; i < words.length; i++) {
@@ -210,9 +210,9 @@ export async function shell(source: string, cwd?: string, breaks: number[] = [])
 					dir,
 				);
 			}
-			if (name === "cp" && words.length !== 3) uncertain = "Verify copy destination / 需确认复制目标";
+			if (name === "cp" && words.length !== 3) uncertain = "Verify copy destination";
 		} else if (!short) {
-			note = "Program internals not analyzed / 程序内部行为未分析";
+			note = "Program internals not analyzed";
 		}
 		result.push({
 			kind: "shell",
@@ -230,7 +230,7 @@ export async function shell(source: string, cwd?: string, breaks: number[] = [])
 		const ast: File = await parse(source);
 		await sequence(ast.stmts, cwd);
 	} catch (error) {
-		result.push({ kind: "shell", target: "Bash", uncertain: `Incomplete parse / 无法完整解析 · ${String(error)}` });
+		result.push({ kind: "shell", target: "Bash", uncertain: `Incomplete parse · ${String(error)}` });
 	}
-	return result.length ? result : [{ kind: "shell", target: "Bash", uncertain: "Unrecognized command / 未识别命令" }];
+	return result.length ? result : [{ kind: "shell", target: "Bash", uncertain: "Unrecognized command" }];
 }

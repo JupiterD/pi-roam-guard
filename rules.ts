@@ -39,7 +39,7 @@ export function decide(layers: Layer[], operations: Operation[]) {
 		if (result === "deny" || (result === "ask" && decision === "allow")) decision = result;
 		if (result !== "allow" && start !== undefined && end !== undefined) highlights.push({ start, end });
 		if (result === "ask" && (uncertain || rule?.locked || kind === "tool")) partial = true;
-		const why = rule ? `${match?.source} · ${match?.thing} · ${rule.id}${rule.locked ? " · Locked / 锁定" : ""}` : "No match / 未匹配";
+		const why = rule ? `${match?.source} · ${match?.thing} · ${rule.id}${rule.locked ? " · Locked" : ""}` : "No match";
 		reasons.push(`${kind} ${target} · ${result} · ${why}${uncertain || note ? " · " + (uncertain ?? note) : ""}`);
 		if (
 			result === "ask" &&

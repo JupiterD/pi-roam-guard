@@ -14,7 +14,7 @@ import {
 	type ToolHookCall,
 	type ToolTaskInput,
 } from "@earendil-works/pi-roam/v1/worker";
-import { guard } from "./plugin.ts";
+import { guard, type Input } from "./plugin.ts";
 
 type RecordOfCall = {
 	tool: string;
@@ -79,7 +79,7 @@ export async function record(
 			if (parent.stopped) stopped = true;
 		}
 		const waiting: RequestId[] = [];
-		const earlier: string[] = [];
+		const earlier: Input["earlier"] = [];
 		const collectEarlier = patch.decision === "等待审批" && !patch.request;
 		const collectWaiting = patch.decision === "用户拒绝";
 		if (!collectEarlier && !collectWaiting) return { waiting, earlier, stopped };
@@ -88,12 +88,16 @@ export async function record(
 			if (collectWaiting && other.decision === "等待审批" && other.request && !other.result)
 				waiting.push(other.request);
 			if (collectEarlier && other.result && other.result !== "未执行" && other.tool !== "codemode") {
-				const writes = other.writes?.length ? ` · 写入 / Writes ${other.writes.join("、")}` : "";
-				const path = other.tool === "read" ? ` ${JSON.parse(other.args).path}` : "";
-				const title = nativeTools.has(other.tool)
-					? `${cardTitle(other.tool, JSON.parse(other.args))} / ${cardTitle(other.tool, JSON.parse(other.args), true)}`
-					: other.tool;
-				earlier.push(`${title}${path}${writes} · ${other.result === "完成" ? "Completed / 完成" : "Failed / 失败"}`);
+				const { tool } = other;
+				const args = tool === "read" || nativeTools.has(tool) ? JSON.parse(other.args) : undefined;
+				earlier.push({
+					tool,
+					...(tool === "read" && typeof args.path === "string" && { path: args.path }),
+					writes: other.writes ?? [],
+					completed: other.result === "完成",
+					sent: tool.endsWith("__send"),
+					...(nativeTools.has(tool) && { title: { en: cardTitle(tool, args, true), zh: cardTitle(tool, args) } }),
+				});
 			}
 		}
 		return { waiting, earlier, stopped };

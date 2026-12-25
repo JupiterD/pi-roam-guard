@@ -7,6 +7,7 @@ import { parseConfig, globalPreset, projectPreset } from "./config.ts";
 import { sameRules } from "./rules.ts";
 import {
 	allow,
+	invalid,
 	bool,
 	opt,
 	constant,
@@ -35,6 +36,8 @@ import {
 } from "@earendil-works/pi-roam/v1/server";
 import {
 	approval,
+	labels,
+	guardError,
 	Files,
 	change,
 	guard,
@@ -53,15 +56,15 @@ const storage = guard.thingValue(Permissions, "policy", {
 });
 
 function replace(current: Rule[], before: Rule[], after: Rule[]) {
-	if (!sameRules(current, before)) throw Error("Rules changed. Review them again. / 规则已变化，请重新查看。");
-	if (new Set(after.map((r) => r.id)).size !== after.length) throw Error("Duplicate rule ID. / 规则 ID 重复。");
+	if (!sameRules(current, before)) throw guardError(labels.message("staleRules"));
+	if (new Set(after.map((r) => r.id)).size !== after.length) throw guardError(labels.message("duplicateRule"));
 	return after;
 }
 
 async function readConfig({ path, preset }: { path: string; preset: string }) {
 	try {
 		if ((await lstat(dirname(path))).isSymbolicLink() || (await lstat(path)).isSymbolicLink())
-			throw Error(`Guard does not support symlinks / Guard 配置不支持符号链接：${path}`);
+			throw guardError(labels.message("symlink", path));
 		return { path, text: await readFile(path, "utf8") };
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return { path, text: preset };
@@ -90,9 +93,9 @@ export default defineFacet((host, self) => {
 					caller.kind !== "person" ||
 					!(await ctx.get(OwnerAccess, { callerKey: callerKeyOf(caller) })).owner.value
 				)
-					throw Error("Only the Pi owner can edit local configuration files. / 只有 Pi 所有者可以编辑本机配置文件。");
+					throw guardError(labels.message("ownerOnly"));
 				const config = await runtime.value.host.root((c) => pathFor(runtime.value.home, workspace, c), ctx);
-				if (!config) throw Error("Edit files in global or local project settings. Manage session permissions in the Guard menu. / 请在全局或本机项目设置中编辑文件。当前会话的授权可从底栏 Guard 管理。");
+				if (!config) throw guardError(labels.message("wrongLocation"));
 				return readConfig(config);
 			}
 			return {
@@ -101,7 +104,7 @@ export default defineFacet((host, self) => {
 					parseConfig(text);
 					const current = await load(ctx);
 					if (current.path !== before.path || current.text !== before.text)
-						throw Error("File changed. Reopen it before editing. / 文件已变化，请重新打开后再编辑。");
+						throw guardError(labels.message("staleFile"));
 					await mkdir(dirname(current.path), { recursive: true });
 					await writeFile(current.path, text, { mode: 0o600 });
 					return { path: current.path, text };
@@ -125,7 +128,7 @@ export default defineFacet((host, self) => {
 						try {
 							layers.push({ workspace, thing: path, rules: parseConfig(text) });
 						} catch (error) {
-							throw Error(`Guard configuration error / Guard 配置错误 ${path} · ${String(error)}`);
+							throw invalid("args", `Guard configuration error in ${path} · ${String(error)}`, { message: labels.message("configError", path) });
 						}
 					}
 					return layers;
@@ -137,7 +140,7 @@ export default defineFacet((host, self) => {
 						{
 							workspace: session,
 							key: session,
-							name: "Guard · Session permissions / Guard · 会话授权",
+							name: "Guard",
 							input: {},
 							by: { kind: "plugin", plugin: guard.name },
 						},
@@ -150,7 +153,7 @@ export default defineFacet((host, self) => {
 				constant(
 					principal.kind === "worker"
 						? allow({ session: principal.session })
-						: deny("Only a session worker can create permission settings. / 仅允许会话 Worker 创建权限配置。"),
+						: deny(labels("workerOnly"), labels.message("workerOnly")),
 				),
 		},
 	);
@@ -168,23 +171,23 @@ export default defineFacet((host, self) => {
 					policy.update((data) => ({ ...data, rules: data.rules.filter((r) => r.id !== id) }), ctx),
 				async apply({ request }, ctx) {
 					const outcome = (await ctx.get(RequestOutcomeOf, { request })).outcome.value;
-					if (outcome.kind !== "resolved" || outcome.answers.length !== 1) throw Error("Human confirmation required. / 需要真人确认。");
+					if (outcome.kind !== "resolved" || outcome.answers.length !== 1) throw guardError(labels.message("humanRequired"));
 					const person = outcome.answers[0].person;
 					const result = outcome.result as Answer & { confirm?: boolean; update?: Proposal };
 					const callerKey = callerKeyOf({ kind: "person", person });
 					const workspace = (result?.save?.scope ?? result?.update?.scope)?.workspace;
 					if (result?.save && (caller.kind !== "agent" || caller.session !== workspace))
-						throw Error("Can only save to this session. / 仅可保存到当前会话。");
-					if (workspace === undefined) throw Error("Missing permission scope. / 缺少授权位置。");
+						throw guardError(labels.message("sessionOnly"));
+					if (workspace === undefined) throw guardError(labels.message("missingScope"));
 					const grants = await ctx.get(Gives, { workspace, callerKey });
 					if (grants.answers.value[thing]?.depth !== 0 || !grants.answers.value[thing]?.ticks.includes("edit"))
-						throw Error("The responder cannot manage permissions here. / 答复人无权管理此处的权限。");
+						throw guardError(labels.message("notAllowed"));
 					return policy.update((data) => {
 						if (data.applied.includes(request)) return data;
 						if (result?.save && typeof result.allow === "boolean") {
 							const { allow, save } = result;
 							const { scope, candidates } = save;
-							if (scope.thing !== thing || scope.workspace !== workspace) throw Error("Permission scope mismatch. / 授权范围不符。");
+							if (scope.thing !== thing || scope.workspace !== workspace) throw guardError(labels.message("scopeMismatch"));
 							candidates.forEach((target, i) =>
 								data.rules.push({
 									...target,
@@ -195,9 +198,9 @@ export default defineFacet((host, self) => {
 							);
 						} else if (result?.confirm === true && result.update) {
 							const { scope, before, after } = result.update;
-							if (scope.thing !== thing || scope.workspace !== workspace) throw Error("Changes not confirmed. / 变更未确认。");
+							if (scope.thing !== thing || scope.workspace !== workspace) throw guardError(labels.message("notConfirmed"));
 							data.rules = replace(data.rules, before, after);
-						} else throw Error("Request type mismatch. / 请求类型不符。");
+						} else throw guardError(labels.message("wrongType"));
 						data.applied.push(request);
 						return data;
 					}, ctx);

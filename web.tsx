@@ -4,6 +4,8 @@ import { parseConfig, globalPreset, projectPreset } from "./config.ts";
 import { defineFacet, idOf, type IdOf, Translations, Workspace } from "@earendil-works/pi-roam/v1";
 import {
 	useMessages,
+	useErrorText,
+	PluginTexts,
 	LockIcon,
 	requestForm,
 	type RequestFormProps,
@@ -21,6 +23,8 @@ import { SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import { useEffect, useRef, useState } from "react";
 import {
 	approval,
+	approvalTitle,
+	toolTitle,
 	Files,
 	type Snapshot,
 	type FileLayer,
@@ -58,7 +62,7 @@ const button = {
 type Copy = <E extends string, Z extends string>(en: E, zh: Z) => E | Z;
 function useCopy(): Copy {
 	const { locale } = useMessages(labels);
-	return locale?.split("-")[0] === "zh" ? (_, zh) => zh : (en) => en;
+	return locale === "zh-Hans" ? (_, zh) => zh : (en) => en;
 }
 
 const verbs = (t: Copy) => ({ allow: t("Allow", "允许"), deny: t("Deny", "拒绝"), ask: t("Ask", "询问") });
@@ -162,6 +166,7 @@ function FileSettings(props: ThingSettingsProps<typeof Files>) {
 }
 function FileEditor({ held, workspace, global }: ThingSettingsProps<typeof Files> & { global: boolean }) {
 	const t = useCopy();
+	const errorText = useErrorText();
 	const edit = held.can.edit;
 	const action = useAction(held);
 	const [snapshot, setSnapshot] = useState<Snapshot>();
@@ -193,7 +198,7 @@ function FileEditor({ held, workspace, global }: ThingSettingsProps<typeof Files
 	try {
 		count = parseConfig(draft).length;
 	} catch (e) {
-		error = String(e);
+		error = errorText(e);
 	}
 	async function save(text: string) {
 		if (!edit) return;
@@ -736,6 +741,14 @@ function Receipt({ allowed, open, target }: { allowed?: boolean; open: () => voi
 		</button>
 	);
 }
+function ApprovalDescription({ input }: { input: Input }) {
+	const t = useCopy();
+	return approvalTitle(input, t("en", "zh") === "en");
+}
+function ChangeDescription() {
+	const t = useCopy();
+	return t("Change persistent rules", "修改长期规则");
+}
 function Review(form: Form) {
 	const t = useCopy();
 	const { input, pending, canAnswer, answer } = form;
@@ -758,11 +771,10 @@ function Review(form: Form) {
 			{input.args}
 		</pre>
 	);
-	const effects = input.earlier.filter((t) =>
-		/^(write |edit |.*__send |发送消息给其他会话|发送 Agent 消息|向终端输入)| · 写入 /.test(t),
-	);
+	const effects = input.earlier.filter((call) => call.sent || call.writes.length || call.tool === "write" || call.tool === "edit");
 	return (
 		<section className={styles.form} style={{ ...compact, gap: 8 }}>
+			{open && <span style={quiet}>{t("Pending approval · Not yet run", "待审批 · 尚未执行")}</span>}
 			{open && <Preview input={input} />}
 			{open && effects.length > 0 && (
 				<div style={{ fontSize: 12, background: "#d99a1917", borderRadius: 6, padding: "6px 9px" }}>
@@ -798,9 +810,15 @@ function Review(form: Form) {
 					{input.earlier.length > 0 && (
 						<details>
 							<summary>{t("Earlier calls", "此前已执行")} · {input.earlier.length}</summary>
-							{input.earlier.map((v, i) => (
-								<div key={i}>{input.cwd ? v.replaceAll(input.cwd, displayPath(t, input.cwd, input.cwd)) : v}</div>
-							))}
+							{input.earlier.map((call, i) => {
+								const title = call.title ? t(call.title.en, call.title.zh) : toolTitle(call.tool, t("en", "zh") === "en");
+								const writes = call.writes.map((path) => displayPath(t, path, input.cwd));
+								return <div key={i}>
+									{title}{call.path && ` ${displayPath(t, call.path, input.cwd)}`}
+									{!!writes.length && t(` · Writes ${writes.join(", ")}`, ` · 写入 ${writes.join("、")}`)}
+									{call.completed ? t(" · Completed", " · 完成") : t(" · Failed", " · 失败")}
+								</div>;
+							})}
 						</details>
 					)}
 					{rawOnly ? (
@@ -833,6 +851,7 @@ function Change({
 	if (status !== "open" && inline) return <Receipt allowed={mine?.confirm} open={openSheet} />;
 	return (
 		<section className={styles.form} style={{ ...compact, gap: 8 }}>
+			{status === "open" && <span style={quiet}>{t("Waiting for admin approval", "等待管理员确认权限变更")}</span>}
 			<Place scope={input.scope} />
 			{status === "open" && <div>{t("Changes take effect immediately. Matching allow and deny rules skip approval.", "确认后立即生效，匹配的允许或拒绝规则会跳过询问。")}</div>}
 			<pre style={previewCode}>
@@ -989,6 +1008,10 @@ function GuardMenu({ session, conversation }: Required<Pick<ComposerButtonProps[
 export default defineFacet((_host, self) => {
 	composerPart(self, { slot: "footer", part: "roam.guard", component: Footer });
 	self.contribute(Translations, labels.translations);
+	self.contribute(PluginTexts, [{
+		locale: "zh-Hans",
+		plugins: { "roam.guard": { description: "在 Agent 执行工具前请求授权。" } },
+	}]);
 	thingPage(self, Files, {
 		title: labels.message("files"),
 		icon: LockIcon,
@@ -1003,6 +1026,6 @@ export default defineFacet((_host, self) => {
 		configuration: true,
 		settings: { component: SettingsPage, read },
 	});
-	requestForm(self, approval, Review);
-	requestForm(self, change, Change);
+	requestForm(self, approval, Review, { description: ApprovalDescription });
+	requestForm(self, change, Change, { description: ChangeDescription });
 });
