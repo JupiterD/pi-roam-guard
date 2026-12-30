@@ -24,6 +24,21 @@
 	& [role=alert] { padding: 8px 10px; background: #dc393914; border-radius: 6px; font-size: 12px; }
 	& :focus-visible { outline: 2px solid #309d87; outline-offset: 2px; }
 }
+.panel .autoAllow {
+	display: grid;
+	gap: 5px;
+	width: 100%;
+	box-sizing: border-box;
+	padding: 12px;
+	border: 0;
+	border-radius: 10px;
+	text-align: start;
+	color: inherit;
+	cursor: pointer;
+	background: #8881;
+	&[aria-checked="true"] { background: #269b7814; }
+	&:enabled:hover { box-shadow: inset 0 0 0 100vmax #8882; }
+}
 dialog.panel::backdrop { background: #10182040; }
 
 /* Pi 在表单前渲染状态、标题和答复人。只调整 Guard 表单所在的卡片。 */

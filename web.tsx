@@ -936,26 +936,32 @@ function AutoAllow({ held }: Pick<Settings, "held">) {
 	const action = useAction(held);
 	const edit = held.can.edit;
 	const enabled = held.data.autoAllow;
+	const label = t("Auto-allow for this session", "本会话自动允许");
+	const description = enabled
+		? t("Future calls skip prompts. Deny rules and permission change confirmations still apply.", "后续工具调用将跳过询问。拒绝规则和权限变更确认仍生效。")
+		: t("Automatically approve future prompts in this session only.", "开启后，后续工具询问将自动通过，仅在本会话生效。");
 	return (
-		<div style={{ ...stack, gap: 5, background: enabled ? "#269b7814" : "#8881", borderRadius: 10, padding: 12 }}>
+		<>
 			<button
 				type="button"
 				role="switch"
+				aria-label={label}
+				aria-description={description}
 				aria-checked={enabled}
 				disabled={!edit || action.pending}
-				style={{ ...actionRow, ...linkButton, padding: 0, textAlign: "left" }}
+				className={styles.autoAllow}
 				onClick={() => edit && action.run((ctx) => edit.setAutoAllow({ enabled: !enabled }, ctx))}
 			>
-				<strong style={{ fontSize: 13 }}>{t("Auto-allow for this session", "本会话自动允许")}</strong>
-				<span aria-hidden="true" style={{ width: 34, boxSizing: "border-box", padding: 3, borderRadius: 20, background: enabled ? "#187961" : "#8889" }}>
-					<span style={{ display: "block", height: 14, width: 14, borderRadius: 14, background: "white", marginLeft: enabled ? "auto" : 0 }} />
+				<span style={actionRow}>
+					<strong style={{ fontSize: 13 }}>{label}</strong>
+					<span aria-hidden="true" style={{ width: 34, boxSizing: "border-box", padding: 3, borderRadius: 20, background: enabled ? "#187961" : "#8889" }}>
+						<span style={{ display: "block", height: 14, width: 14, borderRadius: 14, background: "white", marginLeft: enabled ? "auto" : 0 }} />
+					</span>
 				</span>
+				<span style={muted}>{description}</span>
 			</button>
-			<div style={muted}>
-				{enabled ? t("Future calls skip prompts. Deny rules and permission change confirmations still apply.", "后续工具调用将跳过询问。拒绝规则和权限变更确认仍生效。") : t("Automatically approve future prompts in this session only.", "开启后，后续工具询问将自动通过，仅在本会话生效。")}
-			</div>
 			{action.error && <div role="alert">{action.error}</div>}
-		</div>
+		</>
 	);
 }
 function Group({ scope, local }: { scope: Scope; local: boolean }) {
