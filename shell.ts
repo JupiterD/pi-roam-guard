@@ -133,7 +133,9 @@ export async function shell(source: string, cwd?: string, breaks: number[] = [])
 		}
 		await nested(cmd, dir);
 		const words = cmd.args.map((arg) => literal(arg.parts));
-		const [name, sub, text] = words;
+		const [program, sub, text] = words;
+		const basename = program && posix.basename(program);
+		const name = basename === "cp" || basename === "tee" ? basename : program;
 		const dynamic = words.includes(undefined) || !!cmd.assigns.length;
 		let uncertain = dynamic ? "Dynamic arguments or environment assignments" : undefined;
 		const short = prefix(words);

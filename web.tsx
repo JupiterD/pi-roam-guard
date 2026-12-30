@@ -1,6 +1,6 @@
 import styles from "./guard.module.css";
 import { nativeTools } from "./native.ts";
-import { parseConfig, globalPreset, projectPreset } from "./config.ts";
+import { parseConfig, presetOf, presetText, type Preset } from "./config.ts";
 import { defineFacet, idOf, type IdOf, Translations, Workspace } from "@earendil-works/pi-roam/v1";
 import {
 	useMessages,
@@ -64,6 +64,13 @@ function useCopy(): Copy {
 	const { locale } = useMessages(labels);
 	return locale === "zh-Hans" ? (_, zh) => zh : (en) => en;
 }
+
+const presetNames = (t: Copy) => ({
+	ask: t("Default allowlist", "默认白名单"),
+	allow: t("Default blocklist", "默认黑名单"),
+	inherit: t("Inherit global", "继承全局"),
+	custom: t("Custom", "自定义"),
+});
 
 const verbs = (t: Copy) => ({ allow: t("Allow", "允许"), deny: t("Deny", "拒绝"), ask: t("Ask", "询问") });
 function displayPath(t: Copy, path: string, cwd?: string) {
@@ -171,6 +178,7 @@ function FileEditor({ held, workspace, global }: ThingSettingsProps<typeof Files
 	const action = useAction(held);
 	const [snapshot, setSnapshot] = useState<Snapshot>();
 	const [draft, setDraft] = useState("");
+	const [lastValid, setLastValid] = useState("");
 	const [saved, setSaved] = useState<"" | "preset" | "draft">("");
 	const { overlap } = action;
 	useEffect(() => {
@@ -190,23 +198,44 @@ function FileEditor({ held, workspace, global }: ThingSettingsProps<typeof Files
 	if (!snapshot) return <p>{action.error ?? t("Loading settings…", "正在读取配置…")}</p>;
 	const before = snapshot;
 	const level = global ? t("Global", "全局") : t("Project", "项目");
-	const preset = global ? globalPreset : projectPreset;
-	const savedMessage = !saved ? "" : saved === "preset" ? t("Defaults restored", "已恢复预设") : t("Saved. Effective on the next tool call.", "已保存，下次工具调用生效");
+	const savedMessage = !saved ? "" : saved === "preset" ? t("Defaults restored", "已恢复预设") : t("Saved.", "已保存");
 	const dirty = draft !== snapshot.text;
 	let error = "";
 	let count = 0;
+	let mode: Preset | "custom" = "custom";
+	let restore: Preset = global ? "ask" : "inherit";
+	let auto = global ? "false" : "";
 	try {
-		count = parseConfig(draft).length;
+		const config = parseConfig(draft);
+		count = config.rules.length;
+		mode = presetOf(config, global);
+		restore = config.default ?? restore;
+		if (config.autoAllow !== undefined) auto = String(config.autoAllow);
 	} catch (e) {
 		error = errorText(e);
+		if (lastValid) {
+			const previous = parseConfig(lastValid);
+			restore = previous.default ?? restore;
+			if (previous.autoAllow !== undefined) auto = String(previous.autoAllow);
+		}
 	}
-	async function save(text: string) {
+	const names = presetNames(t);
+	function template(key: Preset) {
+		return presetText(key, auto === "" ? undefined : auto === "true");
+	}
+	function changeAuto(value: string) {
+		const config = JSON.parse(draft);
+		config.autoAllow = value === "" ? undefined : value === "true";
+		setDraft(JSON.stringify(config, null, 2) + "\n");
+		setSaved("");
+	}
+	async function save(text: string, restoring = false) {
 		if (!edit) return;
 		const result = await action.run((ctx) => edit.save({ before, text }, ctx));
 		if (result.kind === "done") {
 			setSnapshot(result.value);
 			setDraft(text);
-			setSaved(text === preset ? "preset" : "draft");
+			setSaved(restoring ? "preset" : "draft");
 		}
 	}
 	return (
@@ -218,11 +247,28 @@ function FileEditor({ held, workspace, global }: ThingSettingsProps<typeof Files
 				</div>
 				<code style={muted}>{snapshot.path}</code>
 			</div>
-			<div style={muted}>
-				{global
-					? t("Global defaults allow selected directory, system, Git and Pi queries. Unmatched operations require approval.", "全局预设允许部分目录、系统、Git 和 Pi 查询。其余操作未匹配时询问。")
-					: t("Project defaults inherit global rules without adding any rules.", "项目预设为空，沿用全局规则。")}
-			</div>
+			<label style={actionRow}>
+				{t("Permission preset", "权限预设")}
+				<select disabled={action.pending} value={mode} onChange={(e) => {
+					setDraft(template(e.target.value as Preset));
+					setSaved("");
+				}}>
+					{!global && <option value="inherit">{names.inherit}</option>}
+					<option value="ask">{names.ask}</option>
+					<option value="allow">{names.allow}</option>
+					{mode === "custom" && <option value="custom" disabled>{names.custom}</option>}
+				</select>
+			</label>
+			<div style={muted}>{t("Selecting a preset replaces the rules below. Save to update the file. Editing the rules makes them custom.", "选择预设会替换下方规则，保存后写入文件。修改规则后会显示为自定义。")}</div>
+			<label style={actionRow}>
+				{t("Auto-allow for new sessions", "新会话默认开启自动允许")}
+				<select disabled={action.pending || !!error} value={auto} onChange={(e) => changeAuto(e.target.value)}>
+					{!global && <option value="">{t("Inherit global", "继承全局")}</option>}
+					<option value="false">{t("Off", "关闭")}</option>
+					<option value="true">{t("On", "开启")}</option>
+				</select>
+			</label>
+			<div style={muted}>{t("Auto-allow skips all prompts including locked ask rules. Deny and permission changes still apply. Toggle it in the composer.", "自动允许会跳过所有询问，包括锁定的 ask。deny 和权限变更确认仍生效。可在会话底栏单独关闭。")}</div>
 			<textarea
 				aria-label={t("Guard JSON settings", "Guard JSON 配置")}
 				aria-invalid={!!error}
@@ -242,6 +288,7 @@ function FileEditor({ held, workspace, global }: ThingSettingsProps<typeof Files
 				rows={16}
 				value={draft}
 				onChange={(event) => {
+					if (!error) setLastValid(draft);
 					setDraft(event.target.value);
 					setSaved("");
 				}}
@@ -266,12 +313,12 @@ function FileEditor({ held, workspace, global }: ThingSettingsProps<typeof Files
 					)}
 				</pre>
 				<small>
-					{t("Use allow, ask or deny. Shell rules match command prefixes by default. Set exact to true for a full match. Use absolute file paths.", "支持 allow、ask、deny。Shell 默认按命令前缀匹配，exact 为 true 时匹配完整命令。文件使用绝对路径。")}
+					{t("Use allow, ask or deny. Shell rules match command prefixes by default. Set exact to true for a full match. Use absolute file paths or * for all files.", "支持 allow、ask、deny。Shell 默认按命令前缀匹配，exact 为 true 时匹配完整命令。文件使用绝对路径，* 匹配所有文件。")}
 				</small>
 			</details>
 			<div style={{ ...actionRow, borderTop: divider, paddingTop: 12 }}>
-				<span style={{ ...muted, flex: "1 1 180px" }}>{t(`Restoring defaults immediately replaces ${level} settings and keeps session permissions.`, `恢复预设会立即覆盖${level}配置，保留会话授权。`)}</span>
-				<button style={choice} disabled={action.pending} onClick={() => save(preset)}>{t("Restore defaults", "恢复预设")}</button>
+				<span style={{ ...muted, flex: "1 1 180px" }}>{t(`Restore immediately writes “${names[restore]}” to the ${level} file and keeps the auto-allow setting.`, `恢复预设会立即用「${names[restore]}」覆盖${level}配置，保留自动允许设置。`)}</span>
+				<button style={choice} disabled={action.pending} onClick={() => save(template(restore), true)}>{t("Restore defaults", "恢复预设")}</button>
 			</div>
 		</section>
 	);
@@ -942,17 +989,22 @@ function GuardMenu({ session, conversation }: Required<Pick<ComposerButtonProps[
 	const current = listed.kind === "ready" ? listed.rows.at(-1) : undefined;
 	const policy = useThing(Permissions, session, current && idOf(Permissions, current), ["autoAllow"]);
 	const enabled = policy.kind === "ready" && policy.held.data.autoAllow;
-	const hint = enabled ? t("Auto-allow is on for this session", "本会话自动允许已开启") : t("Follow rules and ask for unmatched calls", "按规则审批，未匹配时询问");
+	const hint = enabled ? t("Auto-allow is on for this session", "本会话自动允许已开启") : t("Follow Guard rules", "按 Guard 规则审批");
 	const status = useHeld(Status, { session }, []);
 	const [snapshot, setSnapshot] = useState<{ active: boolean; scopes: Scope[]; files: FileLayer[] }>();
 	const dialog = useRef<HTMLDialogElement>(null);
 	const action = useAction(status.kind === "ready" ? status.held : undefined);
+	const readStatus = status.kind === "ready" && status.held.can.read;
+	const { overlap } = action;
+	useEffect(() => {
+		if (listed.kind === "ready" && !current && readStatus)
+			void overlap((ctx) => readStatus.inspect({ conversation }, ctx));
+	}, [listed.kind, current, readStatus, conversation, overlap]);
 	async function inspect() {
 		setSnapshot(undefined);
 		dialog.current?.showModal();
-		const read = status.kind === "ready" && status.held.can.read;
-		if (read) {
-			const result = await action.run((ctx) => read.inspect({ conversation }, ctx));
+		if (readStatus) {
+			const result = await overlap((ctx) => readStatus.inspect({ conversation }, ctx));
 			if (result.kind === "done") setSnapshot(result.value);
 		}
 	}
@@ -990,15 +1042,18 @@ function GuardMenu({ session, conversation }: Required<Pick<ComposerButtonProps[
 					{snapshot && <section style={{ borderTop: divider, paddingTop: 10 }}>
 						<strong>{t("Inherited rules", "继承的规则")}</strong>
 						{snapshot.scopes.map((scope) => scope.workspace !== session && <Group key={scope.thing} scope={scope} local={false} />)}
-						{snapshot.files.map((file) => (
-							<details key={file.workspace}>
-								<summary>{file.thing.endsWith("/.pi/guard.json") ? t("Project", "项目") : t("Global", "全局")} · {file.rules.length}</summary>
-								<code style={muted}>{file.thing}</code>
-								{file.rules.map((rule) => (
-									<div key={rule.id} style={{ ...row, marginTop: 8 }}><RuleLabel rule={rule} /></div>
-								))}
-							</details>
-						))}
+						{snapshot.files.map((file) => {
+							const project = file.thing.endsWith("/.pi/guard.json");
+							return (
+								<details key={file.workspace}>
+									<summary>{project ? t("Project", "项目") : t("Global", "全局")} · {presetNames(t)[presetOf(file, !project)]} · {file.rules.length}</summary>
+									<code style={muted}>{file.thing}</code>
+									{file.rules.map((rule) => (
+										<div key={rule.id} style={{ ...row, marginTop: 8 }}><RuleLabel rule={rule} /></div>
+									))}
+								</details>
+							);
+						})}
 					</section>}
 				</div>
 			</dialog>

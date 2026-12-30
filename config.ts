@@ -1,4 +1,5 @@
-import { guardError, labels, type Rule } from "./plugin.ts";
+import { guardError, labels, type FileLayer, type Rule } from "./plugin.ts";
+import { sameRules } from "./rules.ts";
 import { reusableNative } from "./native.ts";
 
 const kinds = ["read", "write", "edit", "shell", "native", "mcp"] as const;
@@ -29,25 +30,49 @@ const commands = [
 	"git rev-parse --short HEAD",
 	"git ls-files",
 ];
+const riskCommands = [
+	"sed -i", "sed --in-place", "touch", "mv", "mkdir", "ln", "install", "truncate", "patch", "rsync", "git apply",
+	"rm", "rmdir", "unlink", "shred", "dd", "mkfs", "diskutil eraseDisk", "diskutil eraseVolume",
+	"sudo", "su", "chmod", "chown", "shutdown", "reboot", "eval", "exec", "xargs",
+	"git push", "git reset", "git clean", "git restore", "git checkout --", "git branch -D",
+	"docker system prune", "docker volume prune", "kubectl delete", "terraform destroy", "npm publish",
+];
+const riskTools = [
+	"pi__things__workspace__remove", "pi__things__workspace__set_role", "pi__things__workspace__set_role_extra",
+	"pi__things__workspace__unset_role", "pi__things__workspace__set_private", "pi__things__workspace__invite",
+	"pi__control__plugins__install", "pi__control__plugins__remove", "pi__control__plugins__apply",
+	"pi__control__plugins__restart", "pi__ports__forwards__open", "pi__agent_to_agent__messages__send",
+];
 const empty = Object.fromEntries(kinds.map((k) => [k, {}]));
-// 项目不重复放行全局预设，否则会覆盖用户在全局明确设置的拒绝。
-export const projectPreset = JSON.stringify(empty, null, 2) + "\n";
-export const globalPreset =
-	JSON.stringify(
-		{
-			...empty,
-			shell: Object.fromEntries(commands.map((command) => [command, { decision: "allow", exact: true }])),
-			native: {
-				pi__control__plugins__list: "allow",
-				pi__docs__tools__list: "allow",
-				pi__docs__tools__read: "allow",
-			},
+const templates = {
+	inherit: empty,
+	ask: {
+		default: "ask",
+		...empty,
+		shell: Object.fromEntries(commands.map((command) => [command, { decision: "allow", exact: true }])),
+		native: {
+			pi__control__plugins__list: "allow",
+			pi__docs__tools__list: "allow",
+			pi__docs__tools__read: "allow",
 		},
-		null,
-		2,
-	) + "\n";
+	},
+	allow: {
+		default: "allow",
+		...empty,
+		write: { "*": "ask" },
+		edit: { "*": "ask" },
+		shell: Object.fromEntries(riskCommands.map((command) => [command, "ask"])),
+		native: Object.fromEntries(riskTools.map((tool) => [tool, "ask"])),
+	},
+};
+export type Preset = keyof typeof templates;
+export function presetText(preset: Preset, autoAllow?: boolean) {
+	return JSON.stringify({ ...templates[preset], autoAllow }, null, 2) + "\n";
+}
+export const globalPreset = presetText("ask", false);
+export const projectPreset = presetText("inherit");
 
-export function parseConfig(text: string): Rule[] {
+export function parseConfig(text: string): Pick<FileLayer, "rules" | "default" | "autoAllow"> {
 	let config: unknown;
 	try {
 		config = JSON.parse(text);
@@ -55,8 +80,12 @@ export function parseConfig(text: string): Rule[] {
 		throw guardError(labels.message("invalidJson"));
 	}
 	if (!object(config)) throw guardError(labels.message("expectedObject"));
+	const { default: fallback, autoAllow, ...categories } = config;
+	if ((fallback !== undefined && fallback !== "ask" && fallback !== "allow") ||
+		(autoAllow !== undefined && typeof autoAllow !== "boolean"))
+		throw guardError(labels.message("invalidDefaults"));
 	const rules: Rule[] = [];
-	for (const [key, targets] of Object.entries(config)) {
+	for (const [key, targets] of Object.entries(categories)) {
 		const kind = kinds.find((k) => k === key);
 		if (!kind || !object(targets)) throw guardError(labels.message("unknownCategory", key));
 		for (const [target, entry] of Object.entries(targets)) {
@@ -77,8 +106,18 @@ export function parseConfig(text: string): Rule[] {
 			rules.push({ id, kind, target, decision, locked, ...(exact && { exact }) });
 		}
 	}
-	return rules;
+	return { rules, ...(fallback && { default: fallback }), ...(autoAllow !== undefined && { autoAllow }) };
 }
 function object(value: unknown): value is Record<string, unknown> {
 	return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+const presetRules = {
+	ask: parseConfig(globalPreset).rules,
+	allow: parseConfig(presetText("allow")).rules,
+	inherit: [],
+};
+export function presetOf(config: Pick<FileLayer, "rules" | "default">, global: boolean) {
+	const key = config.default ?? (global ? "ask" : "inherit");
+	return sameRules(config.rules, presetRules[key]) ? key : "custom";
 }

@@ -25,13 +25,17 @@ Guard uses Simplified Chinese when Pi Roam selects `zh-Hans` and English otherwi
 
 ## Managing permissions
 
-The defaults allow [specific queries](config.ts) such as `ls` and `git status`. Guard asks before running unmatched operations.
+Open **Guard** in global or local project settings. Selecting a preset replaces the rules in the editor. Click **Save changes** to write the file. **Restore defaults** immediately writes the template named beside the button. Both actions keep the auto-allow setting. Projects can also select **Inherit global**.
+
+- **Default allowlist** (factory preset). `"default": "ask"` with [specific queries](config.ts) such as `ls` and `git status` allowed.
+- **Default blocklist**. `"default": "allow"` with `"*": "ask"` in `write` and `edit` for all detected file writes and edits, including `>`, `>>`, `cp` and `tee`. The file also lists approval rules for `rm`, `git push`, workspace deletion and other risks.
+- **Custom**. Guard recognizes changes to the default decision or rules automatically. Setting `"default": "allow"` alone adds no blocklist rules. Uncertain operations still prompt.
+- **Auto-allow for new sessions** (default `"autoAllow": false`). Guard reads this once when it first creates permissions for a session. Sessions that already have permissions keep their current switch setting.
 
 - **Remember a decision.** **Always allow** and **Always deny** apply only to the current session. Click **Guard** in the composer to review or revoke a rule. Rules for native Pi tools cover all arguments, even if they change.
 - **Auto-allow for this session.** Future calls skip approval prompts, including locked `ask` rules. `deny` rules still apply and permission changes still require confirmation. Click **Auto** to turn this off. Pending requests still need a decision.
-- **Use rules across sessions.** Open **Guard** in global or local project settings, edit the rules, and save. **Restore defaults** immediately replaces the settings at that level.
 
-**Review `.pi/guard.json` before using an unfamiliar repository.** Guard reads it automatically. Project rules can override unlocked global rules.
+**Review `.pi/guard.json` before using an unfamiliar repository.** Guard reads it automatically. Projects can enable auto-allow, switch modes or override unlocked global rules.
 
 <details>
 <summary>Custom rule example</summary>
@@ -46,7 +50,7 @@ Global settings live in `~/.config/pi/guard.json`. Project settings live in `.pi
 }
 ```
 
-Use `allow`, `ask`, or `deny`. Shell rules match a prefix of whole command words by default. Set `"exact": true` to match the entire command. Guard does not merge defaults into existing settings, so keep any default rules you want to use.
+Use `allow`, `ask`, or `deny`. In file rules, `*` matches all paths. Specific paths take precedence among unlocked rules at the same level. Shell rules match a prefix of whole command words by default. Set `"exact": true` to match the entire command. Guard does not merge defaults into existing settings, so keep any default rules you want to use.
 
 </details>
 

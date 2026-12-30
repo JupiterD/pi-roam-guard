@@ -53,6 +53,7 @@ export const labels = guard.messages({
 		rulesNotReady: "Rules not ready.",
 		cannotRead: "Cannot read rules.",
 		invalidJson: "Invalid JSON",
+		invalidDefaults: "default must be ask or allow and autoAllow must be a boolean.",
 		expectedObject: "Expected a JSON object.",
 		unknownCategory: (key: string) => `Unknown category or invalid format: ${key}`,
 		invalidRule: (key: string) => `Invalid rule: ${key}`,
@@ -89,6 +90,7 @@ export const labels = guard.messages({
 		rulesNotReady: "规则尚未就绪。",
 		cannotRead: "无法读取规则。",
 		invalidJson: "JSON 格式错误",
+		invalidDefaults: "default 只支持 ask 或 allow，autoAllow 只支持 true 或 false。",
 		expectedObject: "请填写 JSON 对象。",
 		unknownCategory: (key: string) => `未知分类或格式错误：${key}`,
 		invalidRule: (key: string) => `规则格式错误：${key}`,
@@ -129,7 +131,7 @@ export const Permissions = guard.thing("permissions", {
 		edit: { label: labels.message("edit"), gives: ["read", "replace", "revoke", "setAutoAllow"], atLeast: admin, for: "people" },
 		settle: { label: labels.message("settle"), gives: ["apply"], atLeast: viewer, for: "agents" },
 	},
-	input: obj({}),
+	input: obj({ autoAllow: opt(bool()) }),
 });
 const Scope = obj({ thing: str(), workspace: WorkspaceId });
 const earlierCall = obj({
@@ -235,7 +237,10 @@ export const change = guard.request("change", {
 	describe: () => "🔐 Change persistent rules",
 });
 
-const FileLayer = obj({ workspace: WorkspaceId, thing: str(), rules: List });
+const FileLayer = obj({
+	workspace: WorkspaceId, thing: str(), rules: List,
+	default: opt(oneOf("ask", "allow")), autoAllow: opt(bool()),
+});
 export type FileLayer = Static<typeof FileLayer>;
 export const Status = guard.remote("status", {
 	version: 1,
@@ -258,7 +263,7 @@ export const SessionPolicy = guard.remote("session-policy", {
 	hostAddress: () => Server(),
 	admission: obj({ session: SessionId }),
 	methods: {
-		ensure: method(obj({}), obj({ thing: ThingId })),
+		ensure: method(obj({ autoAllow: bool() }), obj({ thing: ThingId })),
 		files: method(obj({ places: arr(WorkspaceId) }), arr(FileLayer)),
 	},
 });

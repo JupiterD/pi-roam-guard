@@ -126,14 +126,14 @@ export default defineFacet((host, self) => {
 						if (!config) continue;
 						const { path, text } = await readConfig(config);
 						try {
-							layers.push({ workspace, thing: path, rules: parseConfig(text) });
+							layers.push({ workspace, thing: path, ...parseConfig(text) });
 						} catch (error) {
 							throw invalid("args", `Guard configuration error in ${path} · ${String(error)}`, { message: labels.message("configError", path) });
 						}
 					}
 					return layers;
 				},
-				ensure: (_args, ctx) =>
+				ensure: ({ autoAllow }, ctx) =>
 					makeThing(
 						things,
 						Permissions,
@@ -141,7 +141,7 @@ export default defineFacet((host, self) => {
 							workspace: session,
 							key: session,
 							name: "Guard",
-							input: {},
+							input: { autoAllow },
 							by: { kind: "plugin", plugin: guard.name },
 						},
 						ctx,
@@ -159,6 +159,9 @@ export default defineFacet((host, self) => {
 	);
 	thingServer(host, Permissions, {
 		values: [storage],
+		making: async ({ thing, input }, ctx) => {
+			await storage.start(thing, { rules: [], applied: [], autoAllow: input.autoAllow ?? false }, ctx);
+		},
 		implement: ({ thing, self, caller }) => {
 			const policy = storage.at(self, thing);
 			return {

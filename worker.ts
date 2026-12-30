@@ -89,8 +89,16 @@ async function layers(
 ) {
 	let held = source.value;
 	if (!held) throw guardError(labels.message("loadingPolicy"));
+	const places: WorkspaceId[] = [];
+	let parent = (await ctx.get(Workspace, { workspace: session })).info.value.parent;
+	while (parent) {
+		places.unshift(parent);
+		parent = (await ctx.get(Workspace, { workspace: parent })).info.value.parent;
+	}
+	const files = await (await ctx.get(SessionPolicy, {})).files({ places }, ctx);
 	if (!held.things.get(Permissions.name)?.some((item) => item.depth === 0)) {
-		const { thing } = await (await ctx.get(SessionPolicy, {})).ensure({}, ctx);
+		const autoAllow = files.findLast((file) => file.autoAllow !== undefined)?.autoAllow ?? false;
+		const { thing } = await (await ctx.get(SessionPolicy, {})).ensure({ autoAllow }, ctx);
 		held = await until(
 			source,
 			(value) => !!value?.things.get(Permissions.name)?.some((item) => item.thing === thing),
@@ -112,13 +120,6 @@ async function layers(
 			return { thing, workspace, ref, rules: read.rules.value, autoAllow: read.autoAllow.value };
 		}),
 	);
-	const places: WorkspaceId[] = [];
-	let parent = (await ctx.get(Workspace, { workspace: session })).info.value.parent;
-	while (parent) {
-		places.unshift(parent);
-		parent = (await ctx.get(Workspace, { workspace: parent })).info.value.parent;
-	}
-	const files = await (await ctx.get(SessionPolicy, {})).files({ places }, ctx);
 	const visible = [...places, session].flatMap((workspace) =>
 		[...policies, ...files].filter((l) => l.workspace === workspace),
 	);
@@ -350,7 +351,7 @@ export default defineFacet((host, self) => {
 							text: JSON.stringify({
 								autoAllow,
 								rules,
-								files: files.map(({ thing, rules }) => ({ path: thing, rules })),
+								files: files.map(({ thing, workspace, ...config }) => ({ path: thing, ...config })),
 								review: operation && review(operations),
 							}),
 						},
