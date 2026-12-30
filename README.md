@@ -6,6 +6,10 @@ Guard lets you review tool calls in Pi Roam before they run. When an agent wants
 
 By default, `git status` runs without a prompt. If the agent submits `git status && git push`, Guard highlights `git push` and waits for your approval before running either command.
 
+Tool approvals appear above the composer. Click the heading to collapse or expand the card. When space is limited, select **Review** in the footer to see the full operation. Activity stays grouped in the chat. Permission changes still require separate confirmation.
+
+Concurrent calls that need approval in one model message are queued. Denying one blocks the remaining requests in that batch. If you stop a task, the open request may remain in Inbox. Answering it will not restart the task.
+
 ![Guard highlights git push for approval](approval.svg)
 
 ## Installation

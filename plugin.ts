@@ -242,18 +242,23 @@ const FileLayer = obj({
 	default: opt(oneOf("ask", "allow")), autoAllow: opt(bool()),
 });
 export type FileLayer = Static<typeof FileLayer>;
+export const Decision = obj({
+	status: oneOf("resolved", "declined", "expired", "closed"),
+	result: opt(answer),
+});
 export const Status = guard.remote("status", {
 	version: 1,
 	params: { session: SessionId },
 	hostAddress: ({ session }) => Session({ session }),
 	admission: obj({}),
+	state: { pending: arr(obj({ conversation: ConversationKey, request: str<RequestId>() })) },
 	methods: {
 		inspect: method(
 			obj({ conversation: ConversationKey }),
 			obj({ active: bool(), scopes: arr(Scope), files: arr(FileLayer) }),
 		),
 	},
-	ticks: { read: { gives: ["inspect"] } },
+	ticks: { read: { gives: ["inspect", "pending"] } },
 });
 
 // 创建位置只取自通过认证的 Worker。调用方不能指定其他会话或上层位置。
@@ -263,6 +268,8 @@ export const SessionPolicy = guard.remote("session-policy", {
 	hostAddress: () => Server(),
 	admission: obj({ session: SessionId }),
 	methods: {
+		ask: method(obj({ input: ordinary, key: str() }), str<RequestId>()),
+		wait: method(obj({ request: str<RequestId>() }), Decision),
 		ensure: method(obj({ autoAllow: bool() }), obj({ thing: ThingId })),
 		files: method(obj({ places: arr(WorkspaceId) }), arr(FileLayer)),
 	},

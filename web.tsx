@@ -1,9 +1,10 @@
 import styles from "./guard.module.css";
 import { nativeTools } from "./native.ts";
 import { parseConfig, presetOf, presetText, type Preset } from "./config.ts";
-import { defineFacet, idOf, type IdOf, Translations, Workspace } from "@earendil-works/pi-roam/v1";
+import { defineFacet, idOf, type IdOf, type RequestId, Translations, Workspace } from "@earendil-works/pi-roam/v1";
 import {
 	useMessages,
+	useRequest,
 	useErrorText,
 	PluginTexts,
 	LockIcon,
@@ -43,7 +44,7 @@ const row = { display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 } 
 const previewCode = {
 	whiteSpace: "pre-wrap",
 	margin: 0,
-	maxHeight: "42vh",
+	maxHeight: "var(--guard-preview-limit, 42vh)",
 	overflow: "auto",
 	fontSize: 12,
 	lineHeight: 1.6,
@@ -421,8 +422,8 @@ function Save({ scope, form }: { scope: Scope; form: Form }) {
 				: t("This file only", "仅此文件");
 	return (
 		<div style={{ ...compact, borderTop: "1px solid #8883", paddingTop: 7, gap: 5 }}>
-			<div style={actionRow}>
-				<div style={{ ...compact, gap: 4, flex: "1 1 140px" }}>
+			<div className={styles.saveRow} style={actionRow}>
+				<div className={styles.targets} style={{ ...compact, gap: 4, flex: "1 1 140px" }}>
 					<span style={quiet}>
 						{t("This session", "本会话")}{summary && ` · ${summary}`}
 						{input.partial && t(" · Ask for the rest", " · 其余仍询问")}
@@ -459,7 +460,38 @@ function Command({ command, input }: { command: string; input: Input }) {
 	let offset = 0;
 	return (
 		<div style={{ ...compact, gap: 2 }}>
-			<pre style={previewCode}>
+			<div style={actionRow}>
+				<span
+					style={{
+						...quiet,
+						flex: "1 1 0",
+						minWidth: 0,
+						overflow: "hidden",
+						whiteSpace: "nowrap",
+						textOverflow: "ellipsis",
+						direction: "rtl",
+						textAlign: "left",
+					}}
+					title={input.cwd}
+				>
+					<bdi dir="ltr">{input.cwd && shortDirectory(t, input.cwd)}</bdi>
+				</span>
+				<div style={{ ...row, gap: 0 }}>
+					<button style={linkButton} onClick={() => setRaw(!raw)}>
+						{raw ? t("Highlight", "高亮") : t("Raw", "原文")}
+					</button>
+					<button
+						style={linkButton}
+						onClick={async () => {
+							await navigator.clipboard.writeText(command);
+							setCopied(true);
+						}}
+					>
+						{copied ? t("Copied", "已复制") : t("Copy", "复制")}
+					</button>
+				</div>
+			</div>
+			<pre className={styles.command} style={previewCode}>
 				{raw
 					? command
 					: command.split("\n").map((line, i) => {
@@ -499,37 +531,6 @@ function Command({ command, input }: { command: string; input: Input }) {
 							);
 						})}
 			</pre>
-			<div style={actionRow}>
-				<span
-					style={{
-						...quiet,
-						flex: "1 1 0",
-						minWidth: 0,
-						overflow: "hidden",
-						whiteSpace: "nowrap",
-						textOverflow: "ellipsis",
-						direction: "rtl",
-						textAlign: "left",
-					}}
-					title={input.cwd}
-				>
-					<bdi dir="ltr">{input.cwd && shortDirectory(t, input.cwd)}</bdi>
-				</span>
-				<div style={{ ...row, gap: 0 }}>
-					<button style={linkButton} onClick={() => setRaw(!raw)}>
-						{raw ? t("Highlight", "高亮") : t("Raw", "原文")}
-					</button>
-					<button
-						style={linkButton}
-						onClick={async () => {
-							await navigator.clipboard.writeText(command);
-							setCopied(true);
-						}}
-					>
-						{copied ? t("Copied", "已复制") : t("Copy", "复制")}
-					</button>
-				</div>
-			</div>
 		</div>
 	);
 }
@@ -752,7 +753,7 @@ function Preview({ input }: { input: Input }) {
 									whiteSpace: "pre-wrap",
 									flex: "1 1 140px",
 									minWidth: 0,
-									maxHeight: "30vh",
+									maxHeight: "var(--guard-preview-limit, 30vh)",
 									overflow: "auto",
 								}}
 							>
@@ -811,6 +812,8 @@ function Review(form: Form) {
 			!["bash", "pi__terminals__tools__open"].includes(input.tool) ||
 			shortDirectory(t, directory) !== displayPath(t, directory, directory));
 	const rawOnly = open && !showDirectory && !input.earlier.length;
+	const onceOnly = !input.candidates.length && input.partial;
+	const inlineInput = input.reasons.some((reason) => reason.endsWith(" · Inline input"));
 	const raw = (
 		<pre style={previewCode}>
 			{input.tool}
@@ -821,22 +824,60 @@ function Review(form: Form) {
 	const effects = input.earlier.filter((call) => call.sent || call.writes.length || call.tool === "write" || call.tool === "edit");
 	return (
 		<section className={styles.form} style={{ ...compact, gap: 8 }}>
-			{open && <span style={quiet}>{t("Pending approval · Not yet run", "待审批 · 尚未执行")}</span>}
-			{open && <Preview input={input} />}
-			{open && effects.length > 0 && (
-				<div style={{ fontSize: 12, background: "#d99a1917", borderRadius: 6, padding: "6px 9px" }}>
-					{t(`Denying this request will not undo earlier writes or sends (${effects.length}).`, `此前已有 ${effects.length} 次写入或发送操作，拒绝本次请求不会撤销这些操作。`)}
-				</div>
-			)}
+			<div key={expanded ? "details" : "preview"} data-preview="" style={compact}>
+				{form.failed && <span role="alert">{t("Could not submit. Try again.", "提交失败，请重试。")}</span>}
+				{open && <span style={quiet}>
+					{t("Pending approval · Not yet run", "待审批 · 尚未执行")}
+					{onceOnly && (inlineInput
+						? t(" · Inline input needs approval each time", " · 内联输入需逐次审批")
+						: t(" · This decision cannot be saved", " · 本次决定无法保存为规则"))}
+				</span>}
+				{open && !expanded && <Preview input={input} />}
+				{open && effects.length > 0 && (
+					<div style={{ fontSize: 12, background: "#d99a1917", borderRadius: 6, padding: "6px 9px" }}>
+						{t(`Denying this request will not undo earlier writes or sends (${effects.length}).`, `此前已有 ${effects.length} 次写入或发送操作，拒绝本次请求不会撤销这些操作。`)}
+					</div>
+				)}
+				{(!open || expanded) && (
+					<div style={{ ...compact, fontSize: 12, gap: 8 }}>
+						{!open && <Preview input={input} />}
+						{showDirectory && <div>{t("Working directory", "工作目录")} · {displayPath(t, directory, directory)}</div>}
+						{input.earlier.length > 0 && (
+							<details>
+								<summary>{t("Earlier calls", "此前已执行")} · {input.earlier.length}</summary>
+								{input.earlier.map((call, i) => {
+									const title = call.title ? t(call.title.en, call.title.zh) : toolTitle(call.tool, t("en", "zh") === "en");
+									const writes = call.writes.map((path) => displayPath(t, path, input.cwd));
+									return <div key={i}>
+										{title}{call.path && ` ${displayPath(t, call.path, input.cwd)}`}
+										{!!writes.length && t(` · Writes ${writes.join(", ")}`, ` · 写入 ${writes.join("、")}`)}
+										{call.completed ? t(" · Completed", " · 完成") : t(" · Failed", " · 失败")}
+									</div>;
+								})}
+							</details>
+						)}
+						{open ? (
+							raw
+						) : (
+							<details>
+								<summary style={{ cursor: "pointer" }}>{t("Raw call", "原始调用")}</summary>
+								{raw}
+							</details>
+						)}
+					</div>
+				)}
+			</div>
 			{open && (
-				<div style={actionRow}>
+				<div className={styles.reviewActions} style={actionRow}>
 					<button
 						type="button"
 						style={{ ...linkButton, paddingInline: 0 }}
-						aria-expanded={expanded}
-						onClick={() => setExpanded(!expanded)}
+						onClick={(event) => {
+							event.currentTarget.closest("[data-sheet]")?.scrollTo(0, 0);
+							setExpanded(!expanded);
+						}}
 					>
-						{expanded ? t("Collapse ▴", "收起 ▴") : rawOnly ? t("Raw call ▾", "原始调用 ▾") : t("Details ▾", "详情 ▾")}
+						{expanded ? t("← Preview", "← 返回预览") : rawOnly ? t("Raw call", "原始调用") : t("Details", "详情")}
 					</button>
 					{canAnswer && (
 						<div style={pair}>
@@ -850,36 +891,10 @@ function Review(form: Form) {
 					)}
 				</div>
 			)}
-			{(!open || expanded) && (
-				<div style={{ ...compact, fontSize: 12, gap: 8 }}>
-					{!open && <Preview input={input} />}
-					{showDirectory && <div>{t("Working directory", "工作目录")} · {displayPath(t, directory, directory)}</div>}
-					{input.earlier.length > 0 && (
-						<details>
-							<summary>{t("Earlier calls", "此前已执行")} · {input.earlier.length}</summary>
-							{input.earlier.map((call, i) => {
-								const title = call.title ? t(call.title.en, call.title.zh) : toolTitle(call.tool, t("en", "zh") === "en");
-								const writes = call.writes.map((path) => displayPath(t, path, input.cwd));
-								return <div key={i}>
-									{title}{call.path && ` ${displayPath(t, call.path, input.cwd)}`}
-									{!!writes.length && t(` · Writes ${writes.join(", ")}`, ` · 写入 ${writes.join("、")}`)}
-									{call.completed ? t(" · Completed", " · 完成") : t(" · Failed", " · 失败")}
-								</div>;
-							})}
-						</details>
-					)}
-					{rawOnly ? (
-						raw
-					) : (
-						<details>
-							<summary style={{ cursor: "pointer" }}>{t("Raw call", "原始调用")}</summary>
-							{raw}
-						</details>
-					)}
-				</div>
-			)}
-			{!!input.candidates.length &&
-				input.scopes.map((scope) => <Save key={scope.thing} scope={scope} form={form} />)}
+			<div className={styles.saveOptions}>
+				{!!input.candidates.length &&
+					input.scopes.map((scope) => <Save key={scope.thing} scope={scope} form={form} />)}
+			</div>
 		</section>
 	);
 }
@@ -984,6 +999,70 @@ function Group({ scope, local }: { scope: Scope; local: boolean }) {
 		</details>
 	);
 }
+function FloatingReview({ request }: { request: RequestId }) {
+	const t = useCopy();
+	const state = useRequest(request);
+	const anchor = useRef<HTMLSpanElement>(null);
+	const dialog = useRef<HTMLDialogElement>(null);
+	const [collapsed, setCollapsed] = useState(false);
+	const [small, setSmall] = useState(true);
+	const [height, setHeight] = useState(0);
+	const [modal, setModal] = useState(false);
+	const visible = !!state.shown && !state.settled;
+	useEffect(() => {
+		const marker = anchor.current;
+		if (!marker) return;
+		const viewport = window.visualViewport;
+		function measure() {
+			const room = marker!.getBoundingClientRect().top - (viewport?.offsetTop ?? 0);
+			// 给宿主顶部导航和卡片上下间距留出空间。
+			setHeight(Math.floor(room) - 80);
+			setSmall(room < 370 || window.innerWidth < 355 || (viewport?.height ?? window.innerHeight) < 490);
+		}
+		const observer = new ResizeObserver(measure);
+		if (marker.offsetParent) observer.observe(marker.offsetParent);
+		window.addEventListener("resize", measure);
+		viewport?.addEventListener("resize", measure);
+		measure();
+		return () => {
+			observer.disconnect();
+			window.removeEventListener("resize", measure);
+			viewport?.removeEventListener("resize", measure);
+		};
+	}, [visible]);
+	if (state.failed) return <button type="button" className={styles.menu} onClick={state.retry}>
+			{t("Retry approval", "重试加载审批")}
+		</button>;
+	if (!visible || !state.shown) return null;
+	const marker = <span ref={anchor} style={{ position: "absolute", bottom: "100%", height: 0, width: 0 }} />;
+	const title = state.renderDescription(state.shown);
+	const pending = t("Review", "待审批");
+	if (small || modal) return <>
+		{marker}
+		<button type="button" className={styles.menu} aria-haspopup="dialog" style={{ background: "#269b781c" }}
+			onClick={() => { dialog.current?.showModal(); setModal(true); }}><span>{pending}</span></button>
+		<dialog className={`${styles.panel} ${styles.reviewDialog}`} ref={dialog} aria-label={pending} onClose={() => setModal(false)}>
+			<div style={actionRow}>
+				<strong>{title}</strong>
+				<button type="button" style={linkButton} onClick={() => dialog.current?.close()}>{t("Close", "关闭")}</button>
+			</div>
+			<div data-sheet="">{state.renderForm()}</div>
+		</dialog>
+	</>;
+	return <>
+		{marker}
+		<aside className={styles.floating} style={{ maxHeight: `min(${height}px, 480px, 55dvh)` }} aria-label={t("Guard approval", "Guard 审批")}
+			onMouseDown={(event) => {
+				if (event.target instanceof Element && event.target.closest("button")) event.preventDefault();
+			}}>
+			<button type="button" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)} style={actionRow}>
+				<span style={{ ...row, flex: 1 }}><strong>Guard</strong><strong>{title}</strong>{collapsed && pending}</span>
+				<span style={muted}>{collapsed ? t("Expand ▴", "展开 ▴") : t("Collapse ▾", "收起 ▾")}</span>
+			</button>
+			<div hidden={collapsed}>{state.renderForm()}</div>
+		</aside>
+	</>;
+}
 function Footer({ where }: ComposerButtonProps) {
 	const { session, conversation } = where;
 	if (!session || !conversation) return null;
@@ -996,7 +1075,8 @@ function GuardMenu({ session, conversation }: Required<Pick<ComposerButtonProps[
 	const policy = useThing(Permissions, session, current && idOf(Permissions, current), ["autoAllow"]);
 	const enabled = policy.kind === "ready" && policy.held.data.autoAllow;
 	const hint = enabled ? t("Auto-allow is on for this session", "本会话自动允许已开启") : t("Follow Guard rules", "按 Guard 规则审批");
-	const status = useHeld(Status, { session }, []);
+	const status = useHeld(Status, { session }, ["pending"]);
+	const request = status.kind === "ready" && status.held.data.pending.find((item) => item.conversation === conversation)?.request;
 	const [snapshot, setSnapshot] = useState<{ active: boolean; scopes: Scope[]; files: FileLayer[] }>();
 	const dialog = useRef<HTMLDialogElement>(null);
 	const action = useAction(status.kind === "ready" ? status.held : undefined);
@@ -1016,6 +1096,7 @@ function GuardMenu({ session, conversation }: Required<Pick<ComposerButtonProps[
 	}
 	return (
 		<>
+			{request && <FloatingReview key={request} request={request} />}
 			<button
 				type="button"
 				className={styles.menu}

@@ -11,6 +11,7 @@ import {
 	defineDocFamily,
 	type Harness,
 	type HookApi,
+	type TaskId,
 	type ToolHookCall,
 	type ToolTaskInput,
 } from "@earendil-works/pi-roam/v1/worker";
@@ -62,13 +63,15 @@ export async function record(
 			id = input.parent;
 		}
 		const { calls } = await tx.doc(history, api.conversationId, key, null);
-		const row = (calls[api.taskId] ??= {
+		calls[api.taskId] ??= {
 			tool: call.name,
 			args: JSON.stringify(call.arguments),
 			decision: "未决策",
 			reasons: [],
 			...(call.parent && { parent: call.parent.taskId }),
-		});
+		};
+		// 新赋入的普通对象不再跟随文档更新，必须通过事务中的引用写入。
+		const row = calls[api.taskId];
 		Object.assign(row, patch);
 		// 同一消息可以有多个脚本，沿实际父任务链标记，不把拒绝扩散到下一次脚本。
 		let stopped = false;
@@ -78,29 +81,35 @@ export async function record(
 			if (patch.decision === "用户拒绝") parent.stopped = true;
 			if (parent.stopped) stopped = true;
 		}
-		const waiting: RequestId[] = [];
+		let queued: TaskId | undefined;
+		let refused = false;
 		const earlier: Input["earlier"] = [];
 		const collectEarlier = patch.decision === "等待审批" && !patch.request;
-		const collectWaiting = patch.decision === "用户拒绝";
-		if (!collectEarlier && !collectWaiting) return { waiting, earlier, stopped };
+		if (!collectEarlier) return { queued, refused, earlier, stopped };
 		for (const [task, other] of Object.entries(calls)) {
 			if (task === String(api.taskId)) continue;
-			if (collectWaiting && other.decision === "等待审批" && other.request && !other.result)
-				waiting.push(other.request);
-			if (collectEarlier && other.result && other.result !== "未执行" && other.tool !== "codemode") {
+			// 在同一事务里占位，防止并发工具各发一张无法撤回的服务端请求。
+			if (other.decision === "用户拒绝" && other.parent === row.parent) refused = true;
+			if (other.decision === "等待审批" && !other.result) {
+				const owner = Number(task) as TaskId;
+				const active = await tx.task(owner);
+				if (active && active.state.status !== "terminal" && active.state.status !== "completing") queued = owner;
+			}
+			if (other.result && other.result !== "未执行" && other.tool !== "codemode") {
 				const { tool } = other;
 				const args = tool === "read" || nativeTools.has(tool) ? JSON.parse(other.args) : undefined;
 				earlier.push({
 					tool,
 					...(tool === "read" && typeof args.path === "string" && { path: args.path }),
-					writes: other.writes ?? [],
+					writes: [...(other.writes ?? [])],
 					completed: other.result === "完成",
 					sent: tool.endsWith("__send"),
 					...(nativeTools.has(tool) && { title: { en: cardTitle(tool, args, true), zh: cardTitle(tool, args) } }),
 				});
 			}
 		}
-		return { waiting, earlier, stopped };
+		if (refused || queued) row.decision = refused ? "同批审批已拒绝" : "排队中";
+		return { queued, refused, earlier, stopped };
 	}, ctx);
 }
 

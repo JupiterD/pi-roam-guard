@@ -7,6 +7,7 @@ import { parseConfig, globalPreset, projectPreset } from "./config.ts";
 import { sameRules } from "./rules.ts";
 import {
 	allow,
+	until,
 	invalid,
 	bool,
 	opt,
@@ -24,6 +25,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import {
 	makeThing,
+	raiseAsServer,
 	OneThing,
 	WorkspaceKindOf,
 	ServerRuntime,
@@ -119,6 +121,20 @@ export default defineFacet((host, self) => {
 			const things = self.get(Things, {});
 			const runtime = self.registry(ServerRuntime);
 			return {
+				// 服务端发起的请求保留在 Inbox，不向对话插入独立的审批记录。
+				async ask({ input, key }, ctx) {
+					const receipt = await raiseAsServer(things, approval, {
+						workspace: session, by: { kind: "agent", session }, input, key, why: "",
+					}, ctx);
+					return receipt.request;
+				},
+				async wait({ request }, ctx) {
+					const ref = await ctx.get(RequestOutcomeOf, { request });
+					const outcome = await until(ref.outcome, (value) => value.kind !== "open", ctx);
+					if (outcome.kind === "resolved") return { status: outcome.kind, result: outcome.result as Answer };
+					if (outcome.kind === "gone" || outcome.kind === "open") return { status: "closed" as const };
+					return { status: outcome.kind };
+				},
 				async files({ places }, ctx) {
 					const layers = [];
 					for (const workspace of places) {

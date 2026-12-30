@@ -4,6 +4,9 @@ import { shell } from "./shell.ts";
 import { resolve } from "node:path";
 import {
 	type Ctx,
+	withCancel,
+	reportError,
+	type Context,
 	type NativeWatchable,
 	until,
 	type PiRoamPrincipal,
@@ -22,6 +25,9 @@ import {
 	admitBySessionAccess,
 	chord,
 	defineExtension,
+	defineSignal,
+	type TaskGraph,
+	type Harness,
 	defineTool,
 	hook,
 	raiseAsAgents,
@@ -32,6 +38,7 @@ import {
 } from "@earendil-works/pi-roam/v1/worker";
 import {
 	HarnessPlugins,
+	type OpenHarness,
 	type HeldThing,
 	HeldThings,
 	type Holding,
@@ -39,6 +46,7 @@ import {
 	thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import {
+	Decision,
 	approval,
 	change,
 	guard,
@@ -55,8 +63,68 @@ import {
 import { decide, sameRules, type Operation } from "./rules.ts";
 
 const pendingKey = guard.id("pending");
-type Pending = { request: RequestId; identity: string };
+type Pending = { floating?: boolean; request: RequestId; identity: string };
 const changeName = "guard_change";
+
+const Reviewed = defineSignal({ name: guard.id("reviewed"), version: 1, schema: Decision });
+const Released = defineSignal({ name: guard.id("released"), version: 1, schema: obj({}) });
+
+// 以已持久化的休眠信号为准。重启后从任务图恢复，停止或切换 Harness 时取消等待。
+function pending(graph: TaskGraph) {
+	return Object.values(graph.tasks).flatMap(({ id, conversationId, abortRequested, state }) => {
+		if (abortRequested || state.status !== "sleeping") return [];
+		return (state.signals ?? []).map(({ signal, key }) => ({ id, conversation: conversationKey(conversationId), signal, key }));
+	});
+}
+
+async function followApprovals(runtime: WorkerRuntime, durable: Harness, context: Context) {
+	const graph = await durable.watchTaskGraph(context);
+	const watching = new Map<string, ReturnType<typeof withCancel>>();
+	function refresh() {
+		const { tasks } = graph.value;
+		const live = new Set<string>();
+		for (const { id, signal, key } of pending(graph.value)) {
+			if (signal !== Reviewed.name && signal !== Released.name) continue;
+			if (signal === Released.name && tasks[key]) continue;
+			const name = `${id}/${key}`;
+			live.add(name);
+			if (watching.has(name)) continue;
+			const wait = withCancel(context);
+			watching.set(name, wait);
+			const ctx = wait.context;
+			async function deliver() {
+				if (signal === Released.name) return durable.signal(id, Released, key, {}, ctx);
+				const request = key as RequestId;
+				const answer = await runtime.host.root(async (c) => {
+					const requests = await c.get(SessionRequests, { session: runtime.session });
+					const row = await requests.read({ request }, c);
+					if (row.type !== approval.name) return { status: "closed" as const };
+					return (await c.get(SessionPolicy, {})).wait({ request }, c);
+				}, ctx);
+				return durable.signal(id, Reviewed, key, answer, ctx);
+			}
+			void deliver().catch((error) => {
+				if (ctx.abortSignal?.aborted) return;
+				reportError("Guard approval", error, ctx);
+				const retry = setTimeout(() => { watching.delete(name); refresh(); }, 2000);
+				ctx.abortSignal?.addEventListener("abort", () => clearTimeout(retry), { once: true });
+			});
+		}
+		for (const [name, wait] of watching) {
+			if (live.has(name)) continue;
+			watching.delete(name);
+			wait.cancel();
+		}
+	}
+	try {
+		graph.start(async () => refresh());
+		refresh();
+		await graph.closed;
+	} finally {
+		for (const wait of watching.values()) wait.cancel();
+		await graph.stop();
+	}
+}
 
 async function analyze(
 	name: string,
@@ -143,7 +211,11 @@ export default defineFacet((host, self) => {
 		({ session }, _principal, _admission, self) => {
 			const opened = self.registry(SessionHarness);
 			const held = self.registry(HeldThings);
+			const graph = self.follow(opened, (open: OpenHarness, observer, ctx) => open.durable.observeTaskGraph(observer, ctx));
 			return {
+				pending: () => self.derive([graph], ([value]) => pending(value as TaskGraph)
+					.filter(({ signal }) => signal === Reviewed.name)
+					.map(({ conversation, key }) => ({ conversation, request: key as RequestId }))),
 				async inspect({ conversation }, ctx) {
 					const harness = opened.value;
 					if (!harness || harness.closing) return { active: false, scopes: [], files: [] };
@@ -163,9 +235,28 @@ export default defineFacet((host, self) => {
 		{ admit: admitBySessionAccess(Status) },
 	);
 	contribute(host, guard.id("runtime"), (part) => {
-		const session = part.registry(WorkerRuntime).value.session;
+		const runtime = part.registry(WorkerRuntime).value;
+		const { session } = runtime;
 		const held = part.registry(HeldThings);
 		const harness = part.registry(SessionHarness);
+		part.onLive(async (ctx) => {
+			const opened = await harness.watch(ctx);
+			let active: ReturnType<typeof withCancel> | undefined;
+			function attach() {
+				active?.cancel();
+				const open = opened.value;
+				if (!open) return;
+				const run = withCancel(ctx);
+				active = run;
+				void followApprovals(runtime, open.durable, run.context).catch((error) => {
+					if (!run.context.abortSignal?.aborted) reportError("Guard task graph", error, ctx);
+				});
+			}
+			opened.start(async () => attach());
+			attach();
+			await opened.closed;
+			active?.cancel();
+		});
 		const gate = hook(ToolTask, {
 			async beforeTool(call, api, ctx) {
 				const open = harness.value;
@@ -210,7 +301,7 @@ export default defineFacet((host, self) => {
 				const identity = JSON.stringify([call.name, call.arguments, location, operations]);
 				if (previous && previous.identity !== identity) {
 					await note("调用已变化");
-					await withdraw(session, [previous.request], ctx);
+					if (!previous.floating) await withdraw(session, [previous.request], ctx);
 					return { block: "Guard · Call changed. Submit again." };
 				}
 				writes = operations.filter((op) => op.kind === "write" || op.kind === "edit").map((op) => op.target);
@@ -230,7 +321,7 @@ export default defineFacet((host, self) => {
 					);
 					if (!target || (!previous && !sameRules(target.rules, update.before))) {
 						await note("规则已变化");
-						if (previous) await withdraw(session, [previous.request], ctx);
+						if (previous && !previous.floating) await withdraw(session, [previous.request], ctx);
 						return { block: "Guard · Read the current rules first." };
 					}
 				} else if (!previous && review.decision !== "ask") {
@@ -238,15 +329,16 @@ export default defineFacet((host, self) => {
 					return review.decision === "deny" ? { block: review.reasons.join("\n") } : undefined;
 				}
 				if (previous) {
-					const signal = await api.readSignal(RequestSettled, previous.request, ctx);
+					const signal = previous.floating
+						? await api.readSignal(Reviewed, previous.request, ctx)
+						: await api.readSignal(RequestSettled, previous.request, ctx);
 					if (signal?.kind === "value") {
 						const { status, result } = signal.value;
 						if (status !== "resolved" || !result || typeof result !== "object") {
-							const { waiting } = await note(
+							await note(
 								!update && status === "declined" ? "用户拒绝" : status,
 								review.reasons,
 							);
-							if (!update && status === "declined" && waiting.length) await withdraw(session, waiting, ctx);
 							return { block: "Guard · Approval failed." };
 						}
 						if (update && !("confirm" in result && result.confirm === true)) {
@@ -254,8 +346,7 @@ export default defineFacet((host, self) => {
 							return { block: "Guard · Changes rejected." };
 						}
 						const accepted = !!update || ("allow" in result && result.allow === true);
-						const { waiting } = await note(accepted ? "用户批准" : "用户拒绝", review.reasons);
-						if (!accepted && waiting.length) await withdraw(session, waiting, ctx);
+						await note(accepted ? "用户批准" : "用户拒绝", review.reasons);
 						const save = (result as Answer).save;
 						const scope = update?.scope ?? save?.scope;
 						if (scope) {
@@ -286,11 +377,13 @@ export default defineFacet((host, self) => {
 						}
 						return;
 					}
+					const token = previous.floating ? Reviewed : RequestSettled;
+					return { sleep: { signals: [token.key(previous.request)] } };
 				}
-				const invocation = { conversationId: api.conversationId, taskId: api.taskId, callId: call.id };
-				const context = withRequestInvocation(invocation, ctx);
 				const decision = update ? "等待变更确认" : "等待审批";
-				const { earlier } = await note(decision, review.reasons);
+				const { earlier, queued, refused } = await note(decision, review.reasons);
+				if (refused) return { block: "Guard · Another call in this batch was declined." };
+				if (queued) return { sleep: { signals: [Released.key(String(queued))] } };
 				const input = {
 					breaks,
 					earlier,
@@ -306,13 +399,20 @@ export default defineFacet((host, self) => {
 					highlights: review.highlights,
 					reasons: review.reasons,
 				};
-				const receipt = update
-					? await raiseAsAgents(change, { input: update, why: "" }, context)
-					: await raiseAsAgents(approval, { input, why: "" }, context);
-				if (receipt.status !== "open" && receipt.status !== "resolved") return { block: "Guard · Approval closed." };
-				if (!previous) await api.memo<Pending>(pendingKey, { identity, request: receipt.request }, ctx);
-				await note(decision, review.reasons, receipt.request);
-				return { sleep: { signals: [RequestSettled.key(receipt.request)] } };
+				let request: RequestId;
+				if (update) {
+					const invocation = { conversationId: api.conversationId, taskId: api.taskId, callId: call.id };
+					const context = withRequestInvocation(invocation, ctx);
+					const receipt = await raiseAsAgents(change, { input: update, why: "" }, context);
+					if (receipt.status !== "open" && receipt.status !== "resolved") return { block: "Guard · Approval closed." };
+					request = receipt.request;
+				} else {
+					const key = `${session}/${api.conversationId}/${api.taskId}/${call.id}`;
+					request = await chord(async (c) => (await c.get(SessionPolicy, {})).ask({ input, key }, c), ctx);
+				}
+				await api.memo<Pending>(pendingKey, { identity, request, floating: !update }, ctx);
+				await note(decision, review.reasons, request);
+				return { sleep: { signals: [(update ? RequestSettled : Reviewed).key(request)] } };
 			},
 			async afterTool(call, result, api, ctx) {
 				const diagnostic = result.diagnostics?.[0]?.code;

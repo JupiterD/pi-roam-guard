@@ -123,3 +123,61 @@ dialog.panel::backdrop { background: #10182040; }
 		}
 	}
 }
+
+/* footer 的定位容器随输入框增高，浮层不参与底栏布局。 */
+.floating, .reviewDialog {
+	--guard-preview-limit: none;
+	box-sizing: border-box;
+	text-align: start;
+	overflow-wrap: anywhere;
+	border: 1px solid #8884;
+	border-radius: 16px;
+}
+.floating {
+	position: absolute;
+	bottom: calc(100% + 10px);
+	inset-inline: 0;
+	z-index: 20;
+	display: flex;
+	flex-direction: column;
+	padding: 10px 16px;
+	background: var(--semantic-color-background-surface, Canvas);
+	color: var(--semantic-color-text-primary);
+	box-shadow: 0 5px 20px #0002, 0 1px 3px #0001;
+	font-size: 13px;
+	line-height: 1.4;
+	& > button {
+		background: transparent;
+		border: 0;
+		color: inherit;
+		padding: 3px 0;
+		cursor: pointer;
+		font: inherit;
+		text-align: start;
+	}
+	& > div:not([hidden]), & .form {
+		display: flex !important;
+		flex-direction: column;
+		min-height: 0;
+	}
+	& > div:not([hidden]) { padding-top: 6px; }
+	& .form > :not([data-preview]) { flex-shrink: 0; }
+	& [data-preview] { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+	& [data-preview] div:has(.command), & .command { min-height: 0; }
+	& .command { overscroll-behavior: contain; }
+	& .saveOptions:empty { display: none; }
+	& .saveRow { flex-wrap: nowrap !important; min-height: 50px; }
+	& .targets { max-height: 60px; overflow-y: auto; overscroll-behavior: contain; }
+	& .saveRow > :last-child { flex-shrink: 0; }
+}
+.reviewDialog {
+	width: min(540px, 96vw);
+	max-height: 96dvh;
+	padding: 8px;
+	overflow: hidden;
+	font-size: 14px;
+	&[open] { display: flex; flex-direction: column; gap: 10px; }
+	& .reviewActions { display: contents !important; }
+	& .reviewActions > button { order: -1; justify-self: start; }
+	& [data-sheet] { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; }
+}
